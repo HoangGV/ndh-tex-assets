@@ -1,0 +1,91 @@
+name: Triển khai CDN BusyTeX
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-busytex-cdn
+  cancel-in-progress: false
+
+env:
+  # Phải khớp chính xác phiên bản texlyre-busytex trong package.json của ứng dụng NDH τex
+  TEXLYRE_BUSYTEX_VERSION: "1.4.1"
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kiểm tra phiên bản Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Tải gói tài nguyên BusyTeX (TeX Live 2026 WASM)
+        run: |
+          mkdir -p site
+          npx --yes "texlyre-busytex@${TEXLYRE_BUSYTEX_VERSION}" download-assets ./site
+          touch ./site/.nojekyll
+
+      - name: Tạo tệp thông tin phiên bản CDN
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const dir = path.resolve("site/busytex");
+            const files = fs.readdirSync(dir).map((name) => {
+              const stat = fs.statSync(path.join(dir, name));
+              return { name, size: stat.size };
+            });
+            fs.writeFileSync(
+              path.resolve("site/version.json"),
+              JSON.stringify(
+                {
+                  package: "texlyre-busytex",
+                  version: process.env.TEXLYRE_BUSYTEX_VERSION,
+                  generatedAt: new Date().toISOString(),
+                  files,
+                },
+                null,
+                2
+              )
+            );
+          '
+          cat <<'EOF' > ./site/index.html
+          <!doctype html>
+          <html lang="vi">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>NDH τex — CDN tài nguyên BusyTeX</title>
+            </head>
+            <body style="font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; color: #18181b;">
+              <h1>NDH τex — CDN tài nguyên BusyTeX</h1>
+              <p>Kho lưu trữ tệp WebAssembly và dữ liệu TeX Live 2026 cho ứng dụng NDH τex.</p>
+              <p>Đường dẫn gốc cho biến môi trường <code>VITE_TEX_ASSETS_URL</code> là URL trang này cộng thêm <code>/busytex</code>.</p>
+              <p><a href="./version.json">Xem danh sách tệp và phiên bản (version.json)</a></p>
+            </body>
+          </html>
+          EOF
+
+      - name: Cấu hình GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Tải artifact lên GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site
+
+      - name: Phát hành lên GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
