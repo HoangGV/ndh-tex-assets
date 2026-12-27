@@ -1,0 +1,50 @@
+name: Chep bo may TeX len R2
+
+on:
+  workflow_dispatch:
+
+env:
+  PAGES: https://hoanggv.github.io/ndh-tex-assets
+  BUCKET: ndh-tex-cdn
+  DICH: v1/busytex
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tai 13 tep tu GitHub Pages
+        run: |
+          BASE="$PAGES/busytex"
+          curl -sfI "$BASE/busytex.wasm" > /dev/null || BASE="$PAGES"
+          mkdir files
+          for f in busytex_biber.js busytex_pipeline.js busytex.js busytex.wasm \
+                   texlive-basic.js texlive-basic.data \
+                   texlive-recommended.js texlive-recommended.data \
+                   texlive-extra.js texlive-extra.data \
+                   biber.js biber.wasm biber.data; do
+            echo "Dang tai $f"
+            curl -fL --retry 3 -o "files/$f" "$BASE/$f"
+          done
+          ls -l files
+
+      - name: Cai rclone
+        run: curl -fsSL https://rclone.org/install.sh | sudo bash
+
+      - name: Tai len R2
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+        run: |
+          up() {
+            rclone copy files "r2:$BUCKET/$DICH" --include "$1" \
+              --header-upload "Content-Type: $2" \
+              --header-upload "Cache-Control: public, max-age=31536000, immutable" -v
+          }
+          up "*.js" "application/javascript"
+          up "*.wasm" "application/wasm"
+          up "*.data" "application/octet-stream"
+          rclone ls "r2:$BUCKET/$DICH"
